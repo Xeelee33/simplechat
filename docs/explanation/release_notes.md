@@ -83,6 +83,14 @@ For feature-focused and fix-focused drill-downs by version, see [Features by Ver
     *   Admin Settings range sliders now use the same gray tone as an off toggle switch in dark mode, making slider tracks visible against the admin page background.
     *   This includes the Content Safety prompt category threshold sliders, Main Page Logo Size, and document action capability sliders.
     *   (Ref: `content-safety.html`, `branding.html`, `actions.html`, `styles.css`, Admin Settings)
+### **(v0.261.055)**
+
+#### Bug Fixes
+
+*   **Unavailable Document Source Recovery**
+    *   When an earlier response is unavailable, choose whether to regenerate from the chat's first prompt or provide the source. Regenerated documents are identified as potentially different from the original.
+    *   Source clarifications no longer offer a misleading Word quick action. Word documents can also honor requested title, heading, and body font weights and colors.
+    *   (Ref: document recovery, [First-Prompt Document Regeneration Fix](fixes/FIRST_PROMPT_DOCUMENT_REGENERATION_FIX.md))
 
 ### **(v0.261.054)**
 
@@ -93,6 +101,10 @@ For feature-focused and fix-focused drill-downs by version, see [Features by Ver
     *   Previously, chat-uploaded image and file context messages (`role: 'image'` and `role: 'file'` converted into `role: 'system'` entries in `conversation_history_for_api`) were mistaken for an existing general system prompt, causing `default_system_prompt` to be skipped.
     *   `has_general_system_prompt` now checks whether `default_system_prompt` itself is already present in `conversation_history_for_api`.
     *   (Ref: `route_backend_chats.py`, [Default System Prompt Preservation With Chat Uploads Fix](fixes/DEFAULT_SYSTEM_PROMPT_CHAT_UPLOADS_FIX.md), #1855)
+    
+*   **Regenerated Document Notice**
+    *   After a Word or PDF document is recreated through the recovery flow, chat now explains that its content was regenerated from available context and may differ from the original.
+    *   (Ref: document recovery, [Regenerated Document Notice Fix](fixes/REGENERATED_DOCUMENT_NOTICE_FIX.md))
 
 ### **(v0.261.053)**
 

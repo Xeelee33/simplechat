@@ -7,6 +7,17 @@ from pydantic import Field
 from semantic_kernel.agents import ChatCompletionAgent
 from semantic_kernel.const import DEFAULT_SERVICE_NAME
 from semantic_kernel.functions import KernelArguments
+from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceBehavior
+from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
+from semantic_kernel.contents import ChatMessageContent, StreamingChatMessageContent
+from functions_generated_file_exports import (
+    MODEL_UNSTRUCTURED_FILE_GUIDANCE,
+    decode_model_generated_file_response,
+    get_requested_generated_file_formats,
+    parse_model_generated_file_response,
+    prepare_model_generated_file_response,
+    sanitize_unstructured_model_generated_file_response,
+)
 from functions_m365_agent_continuation import (
     m365_agent_continuation,
     m365_agent_stream_continuation,
@@ -19,6 +30,7 @@ import re
 
 
 class LoggingChatCompletionAgent(ChatCompletionAgent):
+    supports_csv_response: bool = Field(default=True)
     display_name: str | None = Field(default=None)
     default_agent: bool = Field(default=False)
     is_global: bool = Field(default=False)
@@ -193,8 +205,68 @@ class LoggingChatCompletionAgent(ChatCompletionAgent):
         """
         return []  # Plugin invocation logger handles this now
 
+    def _prepare_csv_invocation(self, args, kwargs):
+        enabled = kwargs.pop('csv_response', False)
+        response_only = kwargs.pop('csv_response_only', False)
+        requested_file_formats = kwargs.pop('file_response_formats', None)
+        if not enabled:
+            return args, kwargs, False
+        arguments = self._merge_arguments(kwargs.get('arguments'))
+        settings = arguments.execution_settings
+        if response_only:
+            if not settings:
+                service_id = self.service.service_id if self.service is not None else DEFAULT_SERVICE_NAME
+                settings = {service_id: PromptExecutionSettings(service_id=service_id)}
+            for setting in settings.values():
+                setting.function_choice_behavior = FunctionChoiceBehavior.NoneInvoke()
+            kwargs['arguments'] = KernelArguments(settings=settings, **dict(arguments))
+        if any(
+            getattr(setting, 'response_format', None) or setting.extension_data.get('response_format')
+            for setting in (settings or {}).values()
+        ):
+            return args, kwargs, False
+        original_messages = args[0] if args else kwargs.get('messages', [])
+        if isinstance(original_messages, str):
+            original_messages = [{'role': 'user', 'content': original_messages}]
+        elif isinstance(original_messages, ChatMessageContent):
+            original_messages = [original_messages]
+        messages = [
+            dict(message) if isinstance(message, dict) else {
+                'role': getattr(message.role, 'value', message.role),
+                'content': message.content,
+            }
+            for message in original_messages
+        ]
+        response_format = prepare_model_generated_file_response(
+            messages,
+            self.deployment_name,
+            requested_formats=requested_file_formats,
+        )
+        prepared_messages = [
+            ChatMessageContent(**message) if isinstance(message, dict) else message
+            for message in original_messages
+        ]
+        if len(messages) > len(prepared_messages):
+            prepared_messages.insert(0, ChatMessageContent(**messages[0]))
+        if args:
+            args = (prepared_messages, *args[1:])
+        else:
+            kwargs['messages'] = prepared_messages
+        if response_format:
+            if not settings:
+                service_id = self.service.service_id if self.service is not None else DEFAULT_SERVICE_NAME
+                settings = {service_id: PromptExecutionSettings(service_id=service_id)}
+            for setting in settings.values():
+                if hasattr(setting, 'response_format'):
+                    setting.response_format = response_format
+                else:
+                    setting.extension_data['response_format'] = response_format
+            kwargs['arguments'] = KernelArguments(settings=settings, **dict(arguments))
+        return args, kwargs, bool(response_format)
+
     @m365_agent_continuation
     async def invoke(self, *args, **kwargs):
+        args, kwargs, csv_response = self._prepare_csv_invocation(args, kwargs)
         # Clear previous tool invocations
         self.tool_invocations = []
         
@@ -212,6 +284,10 @@ class LoggingChatCompletionAgent(ChatCompletionAgent):
             self._user_question = args[0][-1].content
         elif args and args[0] and isinstance(args[0][-1], dict) and 'content' in args[0][-1]:
             self._user_question = args[0][-1]['content']
+        unstructured_document_request = (
+            not csv_response
+            and self._is_document_file_request(args, kwargs)
+        )
         
         response = None
         try:
@@ -253,6 +329,37 @@ class LoggingChatCompletionAgent(ChatCompletionAgent):
             # Simplified citation capture - primary citations come from plugin invocation logger
             self._capture_tool_invocations_simplified(args, response)
             
+            if csv_response:
+                response_text = str(response or '')
+                visible_text, file_specs = decode_model_generated_file_response(response_text)
+                parsed_document = parse_model_generated_file_response(response_text)
+                csv_file_spec = next(
+                    (file_spec for file_spec in file_specs if file_spec.get('format') == 'csv'),
+                    None,
+                )
+                return ChatMessageContent(
+                    role='assistant',
+                    content=visible_text,
+                    ai_model_id=getattr(response, 'ai_model_id', None),
+                    inner_content=getattr(response, 'inner_content', None),
+                    metadata={
+                        **(getattr(response, 'metadata', None) or {}),
+                        'csv_file_spec': csv_file_spec,
+                        'generated_file_specs': file_specs,
+                        'pending_copy_source': (parsed_document or {}).get('pending_copy_source', 'none'),
+                    },
+                )
+            if unstructured_document_request:
+                response_text = str(getattr(response, 'content', response) or '')
+                visible_text = sanitize_unstructured_model_generated_file_response(response_text)
+                if visible_text != response_text:
+                    return ChatMessageContent(
+                        role='assistant',
+                        content=visible_text,
+                        ai_model_id=getattr(response, 'ai_model_id', None),
+                        inner_content=getattr(response, 'inner_content', None),
+                        metadata=getattr(response, 'metadata', None) or {},
+                    )
             return response
         finally:
             usage = getattr(response, "usage", None)
@@ -271,9 +378,88 @@ class LoggingChatCompletionAgent(ChatCompletionAgent):
     
     @m365_agent_stream_continuation
     async def invoke_stream(self, *args, **kwargs):
+        args, kwargs, csv_response = self._prepare_csv_invocation(args, kwargs)
+        unstructured_document_request = (
+            not csv_response
+            and self._is_document_file_request(args, kwargs)
+        )
+        response_parts = []
+        response_metadata = {}
+        response_ai_model_id = None
+        response_inner_content = None
         async with aclosing(super().invoke_stream(*args, **kwargs)) as stream:
             async for response in stream:
-                yield response
+                if not csv_response and not unstructured_document_request:
+                    yield response
+                    continue
+                response_parts.append(str(response.content or ''))
+                response_metadata.update(getattr(response, 'metadata', None) or {})
+                response_ai_model_id = getattr(response, 'ai_model_id', None) or response_ai_model_id
+                response_inner_content = getattr(response, 'inner_content', None) or response_inner_content
+        if csv_response:
+            response_text = ''.join(response_parts)
+            visible_text, file_specs = decode_model_generated_file_response(response_text)
+            parsed_document = parse_model_generated_file_response(response_text)
+            csv_file_spec = next(
+                (file_spec for file_spec in file_specs if file_spec.get('format') == 'csv'),
+                None,
+            )
+            yield StreamingChatMessageContent(
+                choice_index=0,
+                role='assistant',
+                content=visible_text,
+                ai_model_id=response_ai_model_id,
+                inner_content=response_inner_content,
+                metadata={
+                    **response_metadata,
+                    'csv_file_spec': csv_file_spec,
+                    'generated_file_specs': file_specs,
+                    'pending_copy_source': (parsed_document or {}).get('pending_copy_source', 'none'),
+                },
+            )
+        elif unstructured_document_request:
+            visible_text = sanitize_unstructured_model_generated_file_response(''.join(response_parts))
+            yield StreamingChatMessageContent(
+                choice_index=0,
+                role='assistant',
+                content=visible_text,
+                ai_model_id=response_ai_model_id,
+                inner_content=response_inner_content,
+                metadata=response_metadata,
+            )
+
+    @staticmethod
+    def _is_document_file_request(args, kwargs=None):
+        messages = args[0] if args else (kwargs or {}).get('messages', [])
+        if isinstance(messages, str):
+            messages = [{'role': 'user', 'content': messages}]
+        if isinstance(messages, (ChatMessageContent, dict)):
+            messages = [messages]
+        normalized_messages = list(messages or [])
+        if any(
+            str(
+                message.get('content')
+                if isinstance(message, dict)
+                else getattr(message, 'content', '')
+            ) == MODEL_UNSTRUCTURED_FILE_GUIDANCE
+            for message in normalized_messages
+        ):
+            return True
+        for message in reversed(normalized_messages):
+            if isinstance(message, dict):
+                role = message.get('role')
+                content = message.get('content')
+            else:
+                role = getattr(message, 'role', None)
+                role = getattr(role, 'value', role)
+                content = getattr(message, 'content', None)
+            if str(role or '').lower() != 'user':
+                continue
+            return any(
+                output_format in {'docx', 'pdf'}
+                for output_format in get_requested_generated_file_formats(str(content or ''))
+            )
+        return False
 
     def _capture_tool_invocations_simplified(self, args, response):
         """
