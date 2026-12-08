@@ -3387,11 +3387,16 @@ function renderReplyQuoteHtml(fullMessageObject = null) {
       return Boolean(output.artifact_message_id || output.document_id)
         && (outputFormat === 'docx' || (!outputFormat && fileName.endsWith('.docx')));
     });
+    const normalizedMessageContent = String(messageContent || '').trim();
     const isDocumentClarification = Boolean(
       fullMessageObject?.metadata?.pending_document_copy
       || fullMessageObject?.metadata?.pending_document_candidate
       || fullMessageObject?.metadata?.pending_document_recovery
-      || (String(messageContent || '').trim().length <= 600 && String(messageContent || '').trim().endsWith('?'))
+      || (normalizedMessageContent.length <= 600 && (
+        normalizedMessageContent.endsWith('?')
+        || (/^(?:which|what)\s+(?:response|document|text|content|message|source)\b[^?]*\?/i.test(normalizedMessageContent)
+          && /\bplease\s+(?:paste|provide|share|identify)\b/i.test(normalizedMessageContent))
+      ))
     );
     const actionTypes = getInlineAssistantExportActionTypes(getLatestUserPromptText())
       .filter(actionType => actionType !== 'word' || (!hasGeneratedWordArtifact && !isDocumentClarification));

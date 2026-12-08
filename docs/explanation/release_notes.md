@@ -2,6 +2,23 @@
 
 For feature-focused and fix-focused drill-downs by version, see [Features by Version](https://github.com/microsoft/simplechat/tree/main/docs/explanation/features) and [Fixes by Version](https://github.com/microsoft/simplechat/tree/main/docs/explanation/fixes).
 
+### **(v0.261.055)**
+
+#### Bug Fixes
+
+*   **Unavailable Document Source Recovery**
+    *   When an earlier response is unavailable, choose whether to regenerate from the chat's first prompt or provide the source. Regenerated documents are identified as potentially different from the original.
+    *   Source clarifications no longer offer a misleading Word quick action. Word documents can also honor requested title, heading, and body font weights and colors.
+    *   (Ref: document recovery, [First-Prompt Document Regeneration Fix](fixes/FIRST_PROMPT_DOCUMENT_REGENERATION_FIX.md))
+
+### **(v0.261.054)**
+
+#### Bug Fixes
+
+*   **Regenerated Document Notice**
+    *   After a Word or PDF document is recreated through the recovery flow, chat now explains that its content was regenerated from available context and may differ from the original.
+    *   (Ref: document recovery, [Regenerated Document Notice Fix](fixes/REGENERATED_DOCUMENT_NOTICE_FIX.md))
+
 ### **(v0.261.053)**
 
 #### Bug Fixes

@@ -88,8 +88,28 @@ def test_word_quick_action_does_not_duplicate_a_generated_document(playwright):
         page.evaluate("window.renderActions({}, 'Before I generate the Word file, what font and size would you like?')")
         expect(page.locator("#actions .inline-export-word-btn")).to_have_count(0)
         expect(page.locator("#actions .inline-export-ppt-btn")).to_have_count(1)
-        page.evaluate("window.renderActions({metadata: {pending_document_copy: {}}}, 'Please confirm your preference.')")
-        expect(page.locator("#actions .inline-export-word-btn")).to_have_count(0)
+        clarifications = [
+            "Which response should I use as the exact source? I don’t have the original response content available in this thread, so please paste it or identify it by its heading.",
+            "What document should I use as the source? I can't access it, so please provide the text.",
+        ]
+        for text in clarifications:
+            page.evaluate("text => window.renderActions({}, text)", text)
+            expect(page.locator("#actions .inline-export-word-btn")).to_have_count(0)
+            expect(page.locator("#actions .inline-export-ppt-btn")).to_have_count(1)
+
+        for key in ("pending_document_copy", "pending_document_candidate", "pending_document_recovery"):
+            page.evaluate("key => window.renderActions({metadata: {[key]: {}}}, 'Please confirm your preference.')", key)
+            expect(page.locator("#actions .inline-export-word-btn")).to_have_count(0)
+            expect(page.locator("#actions .inline-export-ppt-btn")).to_have_count(1)
+
+        for text in (
+            "Here is the summary you requested.",
+            "Which response is the best source? The published report provides a detailed answer.",
+            "The source was unavailable, but this document provides a complete alternative.",
+        ):
+            page.evaluate("text => window.renderActions({}, text)", text)
+            expect(page.locator("#actions .inline-export-word-btn")).to_have_count(1)
+            expect(page.locator("#actions .inline-export-ppt-btn")).to_have_count(1)
 
         page.evaluate("window.renderActions({metadata: {generated_analysis_artifacts: ["
                       "{artifact_message_id: 'docx-1', output_format: 'docx', file_name: 'result.docx'}]}})")

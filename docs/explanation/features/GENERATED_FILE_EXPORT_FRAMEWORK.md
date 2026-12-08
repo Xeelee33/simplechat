@@ -2,7 +2,7 @@
 
 Implemented in version: **0.250.072**
 
-Updated through version: **0.261.023**
+Updated through version: **0.261.055**
 
 GitHub issue: [#1071](https://github.com/microsoft/simplechat/issues/1071)
 
@@ -89,6 +89,10 @@ Examples:
 - `Create a PDF report from this response.`
 
 When an action returns structured data and the assistant summarizes it instead of reprinting a table, the requested generated file still receives the normalized rows. If a request is ambiguous only for CSV row granularity or columns, the assistant asks the existing single conversation clarification before finalization.
+
+For a Word or PDF copy, the exact-copy clarification chain is limited to four rounds. When the original response is unavailable, the user may reply `RECREATE DOCUMENT` to regenerate from the first user prompt in the chat, or provide source text with `SOURCE:` or upload a source document. Regeneration requires explicit consent; its result may differ from the original. The server reauthorizes the conversation, checks that the first prompt and its recorded user instructions remain available, and carries subsequent formatting requests into the new document. It fails closed if the history is ambiguous, masked, too large, or requires unavailable original source material. Uploaded source documents can be used in a new document request. Pasted `SOURCE:` text is rendered directly instead of being rewritten by the model; the declared document title is prepended unless it already matches the first heading. Unsupported source markup prevents publication.
+
+DOCX formatting supports requested font families, point sizes, font weights, and RGB colors for the title, headings, and body, as well as uniform margins and line spacing. Fonts must be available on the device opening the document. Unsupported formatting still requires clarification instead of a misleading export.
 
 ## Testing and Validation
 

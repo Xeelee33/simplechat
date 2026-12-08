@@ -1,7 +1,8 @@
 # test_generated_document_contract.py
 """Regression coverage for validated structured Word and PDF generation.
-Version: 0.261.053
+Version: 0.261.055
 Implemented in: 0.261.053
+Regeneration notice coverage added in: 0.261.054
 """
 
 import ast
@@ -274,6 +275,7 @@ def test_missing_typography_declaration_cannot_claim_a_formatted_file():
     assert 'formatting' in file_schema['required']
     assert set(file_schema['properties']['formatting']['required']) == {
         'title_font', 'title_size', 'heading_font', 'heading_size', 'body_font', 'body_size',
+        'title_weight', 'heading_weight', 'body_weight', 'title_color', 'heading_color', 'body_color',
         'margin_twips', 'line_spacing',
     }
 
@@ -959,6 +961,14 @@ def test_document_preview_includes_table_data_and_bounds_long_lines():
 
 
 def _load_function(path, function_name, namespace):
+    from functions_document_source_resolution import document_source_missing_reply
+
+    namespace.setdefault('document_source_missing_reply', document_source_missing_reply)
+    namespace.setdefault('_is_new_uploaded_document_request', lambda *args: False)
+    namespace.setdefault('json', json)
+    namespace.setdefault('_load_chat_document_regeneration_context', lambda *args, **kwargs: {
+        'first_prompt': 'Original request', 'subsequent_user_messages': [],
+    })
     source = path.read_text(encoding='utf-8')
     tree = ast.parse(source, filename=str(path))
     function_nodes = [
@@ -1301,6 +1311,7 @@ def test_clarification_budget_and_recovery_require_verified_lineage():
 
 @pytest.mark.parametrize('source_changes', [False, True])
 def test_recovery_rechecks_source_and_rolls_back_if_it_changes(source_changes):
+    import hashlib
     from copy import deepcopy
     from functions_document_source_copy import SourceCopyError
     from functions_document_source_resolution import (
@@ -1314,9 +1325,17 @@ def test_recovery_rechecks_source_and_rolls_back_if_it_changes(source_changes):
     rolled_back = []
     failures = []
 
-    def load_source(*args):
-        reads.append(args[-1])
-        return {'id': 'original', 'content': 'changed' if source_changes and len(reads) >= 3 else 'original'}
+    source_text = 'SOURCE: Supplied source'
+    source_context = {
+        'subsequent_user_messages': ['Use Arial.'],
+        'source_message_digest': hashlib.sha256(source_text.encode('utf-8')).hexdigest(),
+    }
+
+    def load_source(*args, **kwargs):
+        reads.append(kwargs.get('require_original_context'))
+        if source_changes and len(reads) >= 3:
+            return {**source_context, 'subsequent_user_messages': ['Changed.']}
+        return deepcopy(source_context)
 
     helper = _load_function(
         APP / 'route_backend_chats.py',
@@ -1328,8 +1347,9 @@ def test_recovery_rechecks_source_and_rolls_back_if_it_changes(source_changes):
             'get_current_user_id': lambda: 'user',
             '_read_chat_pending_document_copy': lambda *args: {'source_mode': 'recovery'},
             'document_recovery_choice': document_recovery_choice,
-            '_load_chat_document_copy_source': load_source,
+            '_load_chat_document_regeneration_context': load_source,
             'ensure_document_copy_source_unchanged': ensure_document_copy_source_unchanged,
+            'hashlib': hashlib,
             'deepcopy': deepcopy,
             'has_generated_file_output': lambda outputs, output_format: any(
                 output.get('output_format') == output_format for output in outputs
@@ -1348,21 +1368,98 @@ def test_recovery_rechecks_source_and_rolls_back_if_it_changes(source_changes):
         },
     )
     outputs = helper(
-        'RECREATE DOCUMENT', 'Preparing.', 'conversation',
+        source_text, 'Preparing.', 'conversation',
         [_document_spec('docx'), _document_spec('pdf')],
         current_user_message_id='user-message', failure_messages=failures,
-        document_recovery_enabled=True,
+        document_recovery_enabled=True, document_regeneration_context=source_context,
     )
     if source_changes:
         assert outputs == []
-        assert reads == ['recovery_copy', 'recovery_copy', 'recovery_copy']
+        assert reads == [False, False, False]
         assert rolled_back == [[{'output_format': 'docx', 'artifact_message_id': 'artifact'}]]
-        assert 'source changed' in failures[0]
+        assert 'No new files remain published' in failures[0]
     else:
         assert [output['output_format'] for output in outputs] == ['docx', 'pdf']
-        assert len(reads) == 6
+        assert len(reads) == 5
         assert not rolled_back
         assert not failures
+
+
+@pytest.mark.parametrize('output_format', ['docx', 'pdf'])
+def test_recreated_document_notice_describes_non_verbatim_regeneration(output_format):
+    from functions_document_source_resolution import document_recovery_publication_notice
+
+    notice = document_recovery_publication_notice(
+        'RECREATE DOCUMENT', [{'output_format': output_format}],
+    )
+    assert 'regenerated' in notice
+    assert 'original' in notice
+    assert 'may differ' in notice
+
+
+def test_recovery_notice_only_reports_successful_recreation():
+    from functions_document_source_resolution import document_recovery_publication_notice
+
+    assert document_recovery_publication_notice('RECREATE DOCUMENT', []) == ''
+    assert document_recovery_publication_notice('Create a Word document.', [{'output_format': 'docx'}]) == ''
+    source_notice = document_recovery_publication_notice(
+        'SOURCE: Supplied text', [{'output_format': 'docx'}],
+    )
+    assert 'regenerated' not in source_notice
+    assert 'supplied source text' in source_notice
+
+
+@pytest.mark.parametrize('user_message,outputs,expect_notice', [
+    ('RECREATE DOCUMENT', [{'output_format': 'docx'}], True),
+    ('RECREATE DOCUMENT', [], False),
+    ('Create a Word document.', [{'output_format': 'docx'}], False),
+])
+def test_recovery_notice_is_in_both_chat_handoffs(user_message, outputs, expect_notice):
+    from functions_document_source_resolution import document_recovery_publication_notice
+
+    tree = ast.parse((APP / 'route_backend_chats.py').read_text(encoding='utf-8'))
+    handoffs = []
+    for node in ast.walk(tree):
+        body = getattr(node, 'body', None)
+        if not isinstance(body, list):
+            continue
+        for index, statement in enumerate(body[:-1]):
+            if (
+                isinstance(statement, ast.Assign)
+                and isinstance(statement.value, ast.Call)
+                and isinstance(statement.value.func, ast.Name)
+                and statement.value.func.id == 'document_recovery_publication_notice'
+                and isinstance(body[index + 1], ast.If)
+            ):
+                handoffs.append((statement, body[index + 1]))
+    assert len(handoffs) == 2
+    notice = document_recovery_publication_notice(user_message, outputs)
+    for assignment, branch in handoffs:
+        is_streaming = any(isinstance(child, ast.Yield) for child in ast.walk(branch))
+        content_name = 'accumulated_content' if is_streaming else 'ai_message'
+        function = ast.FunctionDef(
+            name='run_handoff',
+            args=ast.arguments(
+                posonlyargs=[],
+                args=[ast.arg(arg='user_message'), ast.arg(arg='generated_file_outputs'), ast.arg(arg=content_name)],
+                kwonlyargs=[], kw_defaults=[], defaults=[],
+            ),
+            body=[assignment, branch, ast.Return(value=ast.Name(id=content_name, ctx=ast.Load()))],
+            decorator_list=[],
+        )
+        module = ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[]))
+        namespace = {'document_recovery_publication_notice': document_recovery_publication_notice, 'json': json}
+        exec(compile(module, str(APP / 'route_backend_chats.py'), 'exec'), namespace)
+        result = namespace['run_handoff'](user_message, outputs, 'Ready.')
+        if is_streaming:
+            events = []
+            try:
+                while True:
+                    events.append(next(result))
+            except StopIteration as finished:
+                result = finished.value
+            assert events == ([f"data: {json.dumps({'content': chr(10) * 2 + notice})}\n\n"] if expect_notice else [])
+        assert result == ('Ready.\n\n' + notice if expect_notice else 'Ready.')
 
 
 def test_streamed_clarification_notice_is_a_delta_and_is_persisted():
@@ -1520,7 +1617,7 @@ def test_chat_copy_failure_rolls_back_and_reports_reason():
     assert result == []
     assert rolled_back == [[{'output_format': 'docx', 'artifact_message_id': 'docx-artifact'}]]
     assert len(errors) == 1
-    assert 'Images are not supported' in errors[0]
+    assert 'source contains unsupported content' in errors[0]
     assert 'No new files remain published' in errors[0]
 
 
@@ -1594,7 +1691,7 @@ def test_chat_mixed_formats_reject_source_changes_between_files():
                     specs, current_user_message_id='user-message', failure_messages=errors)
     assert result == []
     assert len(rolled_back) == 1
-    assert 'source changed' in errors[0].lower()
+    assert 'source is unavailable or changed' in errors[0].lower()
 
 
 @pytest.mark.parametrize('cleanup_succeeds', [False, True])

@@ -10,6 +10,8 @@ from typing import Any, Callable, Dict, Optional
 
 MAX_PENDING_DOCUMENT_COPY_DEPTH = 4
 MAX_NAMED_DOCUMENT_SOURCE_CANDIDATES = 40
+MAX_REGENERATION_USER_MESSAGES = 100
+MAX_REGENERATION_CONTEXT_BYTES = 200_000
 
 
 def document_recovery_choice(user_message: str) -> Optional[str]:
@@ -17,11 +19,51 @@ def document_recovery_choice(user_message: str) -> Optional[str]:
     text = str(user_message or '').strip()
     if text.casefold() == 'recreate document' or (
         len(text) <= 2_000_000 and re.match(r'^recreate document\s*:\s*\S', text, re.IGNORECASE)
+    ) or re.fullmatch(
+        r'(?:please\s+)?(?:yes[,\s]+)?(?:regenerate|recreate)\s+(?:the\s+)?'
+        r'(?:document|response|answer)(?:\s+(?:from|using)\s+(?:the\s+)?first\s+(?:prompt|question))?[.!]?',
+        text, re.IGNORECASE,
     ):
         return 'recreate'
     if re.match(r'^source\s*:\s*\S', text, re.IGNORECASE) and len(text) <= 2_000_000:
         return 'source'
     return None
+
+
+def document_source_missing_reply(content: str) -> bool:
+    """Recognize a reply asking the user to supply an unavailable document source."""
+    text = str(content or '').strip()
+    if len(text) > 2000:
+        return False
+    return bool(
+        re.search(r'\b(?:which|what)\s+(?:response|answer|source|content)\b[^?]*\?', text, re.IGNORECASE)
+        or re.search(
+            r'\b(?:paste|provide|share|upload|resend)\b.{0,150}'
+            r'\b(?:response|answer|source|content|text|document)\b',
+            text, re.IGNORECASE | re.DOTALL,
+        )
+    )
+
+
+def document_recovery_publication_notice(user_message: str, published_outputs: list) -> str:
+    """Describe a successful recovery without claiming an exact source copy."""
+    choice = document_recovery_choice(user_message)
+    if not published_outputs or not choice:
+        return ''
+    if choice == 'recreate' and any(
+        isinstance(output, dict) and output.get('output_format') in {'docx', 'pdf'}
+        for output in published_outputs
+    ):
+        return (
+            'This document was regenerated from the first prompt in this chat rather than copied verbatim '
+            'from the original response, so it may differ from the original.'
+        )
+    if any(
+        isinstance(output, dict) and output.get('output_format') in {'docx', 'pdf'}
+        for output in published_outputs
+    ):
+        return 'This document was created from the supplied source text.'
+    return 'This output is a non-verbatim reconstruction and may differ from the source.'
 
 
 def document_clarification_notice(depth: int) -> str:
@@ -43,9 +85,9 @@ def document_clarification_notice(depth: int) -> str:
     )
     return (
         f'{status} {continuation}'
-        'Alternatively, reply `RECREATE DOCUMENT` to authorize a non-verbatim reconstruction, '
-        'or reply `SOURCE:` followed by the text to provide the source again. '
-        'Both options may reword the source.'
+        'Alternatively, reply `RECREATE DOCUMENT` to regenerate from the first prompt in this chat; '
+        'the result may differ from the original. Or paste the original response after `SOURCE:` '
+        'or upload it and request a new document from the uploaded source.'
     )
 
 
@@ -160,6 +202,68 @@ def _source_timestamp(value: Any) -> datetime:
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
     return timestamp.astimezone(timezone.utc)
+
+
+def build_document_regeneration_context(
+    messages: list, conversation_id: str, current_message_id: str, require_original_context: bool = True,
+) -> dict:
+    """Select the first active user prompt and bounded subsequent user instructions."""
+    if not isinstance(messages, list) or len(messages) > MAX_REGENERATION_USER_MESSAGES:
+        raise DocumentSourceUnavailable('The conversation is too long to recover safely.')
+    active = []
+    for message in messages:
+        if not isinstance(message, dict) or message.get('conversation_id') != conversation_id or message.get('role') != 'user':
+            raise DocumentSourceUnavailable('The conversation history is invalid.')
+        metadata = message.get('metadata') or {}
+        if not isinstance(metadata, dict) or not isinstance(metadata.get('thread_info') or {}, dict):
+            raise DocumentSourceUnavailable('The conversation history is invalid.')
+        if (metadata.get('thread_info') or {}).get('active_thread') is False:
+            continue
+        if metadata.get('masked') or metadata.get('masked_ranges') or metadata.get('is_generated_chat_artifact'):
+            raise DocumentSourceUnavailable('The conversation contains unavailable instructions.')
+        if not isinstance(message.get('id'), str) or not message['id'] or not isinstance(message.get('content'), str):
+            raise DocumentSourceUnavailable('The conversation history is invalid.')
+        active.append(message)
+    if not active or active[-1].get('id') != current_message_id or len(active) < 2:
+        raise DocumentSourceUnavailable('The first prompt is unavailable.')
+    timestamps = [_source_timestamp(message.get('timestamp')) for message in active]
+    if any(left >= right for left, right in zip(timestamps, timestamps[1:])):
+        raise DocumentSourceUnavailable('The order of the conversation is ambiguous.')
+    first = active[0]
+    metadata = first.get('metadata') or {}
+    workspace = metadata.get('workspace_search') or {}
+    buttons = metadata.get('button_states') or {}
+    usage = metadata.get('capability_usage') or {}
+    if not isinstance(workspace, dict) or not isinstance(buttons, dict) or not isinstance(usage, dict):
+        raise DocumentSourceUnavailable('The first prompt context is invalid.')
+    used_context = []
+    for name in ('workspace', 'web_search', 'url_access', 'deep_research'):
+        capability = usage.get(name) or {}
+        if not isinstance(capability, dict):
+            raise DocumentSourceUnavailable('The first prompt context is invalid.')
+        used_context.append(bool(capability.get('used')))
+    if require_original_context and (
+        any(used_context)
+        or metadata.get('document_action')
+        or metadata.get('uploaded_files')
+        or metadata.get('attachments')
+        or workspace.get('document_context_requested')
+        or workspace.get('selected_document_id')
+        or workspace.get('selected_document_ids')
+        or workspace.get('auto_linked_chat_upload_document_ids')
+        or any(buttons.get(key) for key in ('web_search', 'url_access', 'deep_research'))
+    ):
+        raise DocumentSourceUnavailable('The first prompt used source material that must be supplied again.')
+    prompt = first['content'].strip()
+    instructions = [message['content'] for message in active[1:-1] if message['content'].strip()]
+    if not prompt or len(json.dumps([prompt, instructions], ensure_ascii=False).encode('utf-8')) > MAX_REGENERATION_CONTEXT_BYTES:
+        raise DocumentSourceUnavailable('The first prompt or its formatting instructions are unavailable.')
+    if not require_original_context:
+        return {
+            'subsequent_user_messages': instructions,
+            'source_message_digest': hashlib.sha256(active[-1]['content'].encode('utf-8')).hexdigest(),
+        }
+    return {'first_prompt': prompt, 'subsequent_user_messages': instructions}
 
 
 def _validate_source(message: Any, conversation_id: str, before: datetime) -> Dict[str, Any]:

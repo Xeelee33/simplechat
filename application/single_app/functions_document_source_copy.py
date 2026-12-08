@@ -25,7 +25,7 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Inches, Pt, Twips
+from docx.shared import Inches, Pt, RGBColor, Twips
 from lxml import etree
 from lxml import html as lxml_html
 from markdown.extensions.tables import TableExtension, TableProcessor
@@ -49,9 +49,14 @@ DOCUMENT_TYPOGRAPHY_FIELDS = (
 
 def validate_document_typography(value):
     """Validate bounded DOCX font names and integer point sizes."""
-    if not isinstance(value, dict) or set(value) not in (
-        set(DOCUMENT_TYPOGRAPHY_FIELDS),
-        set(DOCUMENT_TYPOGRAPHY_FIELDS) | {"margin_twips", "line_spacing"},
+    optional_fields = {"margin_twips", "line_spacing"} | {
+        f"{role}_{field}" for role in ("title", "heading", "body") for field in ("weight", "color")
+    }
+    if (
+        not isinstance(value, dict)
+        or not set(DOCUMENT_TYPOGRAPHY_FIELDS).issubset(value)
+        or set(value) - set(DOCUMENT_TYPOGRAPHY_FIELDS) - optional_fields
+        or ("margin_twips" in value) != ("line_spacing" in value)
     ):
         raise SourceCopyError("Document typography is invalid.")
     margin = value.get("margin_twips", 0)
@@ -65,8 +70,13 @@ def validate_document_typography(value):
     for role in ("title", "heading", "body"):
         font = value[f"{role}_font"]
         size = value[f"{role}_size"]
+        weight = value.get(f"{role}_weight", "")
+        color = value.get(f"{role}_color", "")
         if (
-            not isinstance(font, str)
+            weight not in ("", "bold", "normal")
+            or not isinstance(color, str)
+            or (color and not re.fullmatch(r"[0-9a-fA-F]{6}", color))
+            or not isinstance(font, str)
             or len(font) > 80
             or font != font.strip()
             or any(not char.isprintable() for char in font)
@@ -101,6 +111,13 @@ def _set_docx_font(font, name, size):
         complex_size.set(qn("w:val"), str(size * 2))
 
 
+def _set_docx_effects(font, weight, color):
+    if weight:
+        font.bold = weight == "bold"
+    if color:
+        font.color.rgb = RGBColor.from_string(color.upper())
+
+
 def apply_docx_typography(document, typography, title_paragraph=None):
     """Apply validated typography without changing document text."""
     if typography is None:
@@ -123,33 +140,40 @@ def apply_docx_typography(document, typography, title_paragraph=None):
         for paragraph in paragraphs:
             paragraph.paragraph_format.line_spacing_rule = line_spacing
     title_font, title_size = typography["title_font"], typography["title_size"]
-    if title_font or title_size:
+    title_weight, title_color = typography.get("title_weight", ""), typography.get("title_color", "")
+    heading_weight, heading_color = typography.get("heading_weight", ""), typography.get("heading_color", "")
+    body_font, body_size = typography["body_font"], typography["body_size"]
+    body_weight, body_color = typography.get("body_weight", ""), typography.get("body_color", "")
+    if title_font or title_size or title_weight or title_color:
         if title_paragraph is None:
             raise SourceCopyError("The source has no unambiguous title to format.")
         title_style = document.styles.add_style("SimpleChat Document Title", WD_STYLE_TYPE.PARAGRAPH)
         title_style.base_style = document.styles["Heading 1"]
         _set_docx_font(title_style.font, title_font, title_size)
+        _set_docx_effects(title_style.font, title_weight, title_color)
         title_paragraph.style = title_style
     for level in range(1, 7):
-        _set_docx_font(
-            document.styles[f"Heading {level}"].font,
-            typography["heading_font"], typography["heading_size"],
-        )
-    body_font, body_size = typography["body_font"], typography["body_size"]
+        font = document.styles[f"Heading {level}"].font
+        _set_docx_font(font, typography["heading_font"], typography["heading_size"])
+        _set_docx_effects(font, heading_weight, heading_color)
     for name in ("Normal", "List Bullet"):
-        _set_docx_font(document.styles[name].font, body_font, body_size)
-    if body_font or body_size:
-        paragraphs = list(document.paragraphs)
-        for table in document.tables:
-            paragraphs.extend(paragraph for row in table.rows for cell in row.cells for paragraph in cell.paragraphs)
-        for paragraph in paragraphs:
-            if (
-                (title_paragraph is not None and paragraph._p is title_paragraph._p)
-                or paragraph.style.name.startswith("Heading ")
-            ):
-                continue
+        font = document.styles[name].font
+        _set_docx_font(font, body_font, body_size)
+        _set_docx_effects(font, body_weight, body_color)
+    paragraphs = list(document.paragraphs)
+    for table in document.tables:
+        paragraphs.extend(paragraph for row in table.rows for cell in row.cells for paragraph in cell.paragraphs)
+    for paragraph in paragraphs:
+        if title_paragraph is not None and paragraph._p is title_paragraph._p:
+            for run in paragraph.runs:
+                _set_docx_effects(run.font, title_weight, title_color)
+        elif paragraph.style.name.startswith("Heading "):
+            for run in paragraph.runs:
+                _set_docx_effects(run.font, heading_weight, heading_color)
+        else:
             for run in paragraph.runs:
                 _set_docx_font(run.font, body_font, body_size)
+                _set_docx_effects(run.font, body_weight, body_color)
 
 
 class _StrictTableProcessor(TableProcessor):
