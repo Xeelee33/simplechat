@@ -137,6 +137,12 @@ def allowed_file(filename, allowed_extensions=None):
            filename.rsplit('.', 1)[1].lower() in allowed_extensions
 
 
+def get_workspace_upload_extensions(settings):
+    return get_allowed_extensions(
+        enable_video=settings.get('enable_video_file_support', False) in (True, 'True', 'true'),
+        enable_audio=settings.get('enable_audio_file_support', False) in (True, 'True', 'true'),
+    )
+
 def _normalize_model_endpoint_selection(selection):
     if not isinstance(selection, dict):
         selection = {}
@@ -8932,11 +8938,26 @@ def process_html(document_id, user_id, temp_file_path, original_filename, enable
         upload_to_blob(**args)
 
     try:
-        # --- CHANGE HERE: Open in binary mode ('rb') ---
-        # Let BeautifulSoup handle the decoding based on meta tags or detection
+        processing_stage = "html_parsing"
         with open(temp_file_path, 'rb') as f:
-            # --- CHANGE HERE: Pass the file object directly to BeautifulSoup ---
-            soup = BeautifulSoup(f, 'lxml') # or 'html.parser' if lxml not installed
+            html_content = f.read()
+        try:
+            soup = BeautifulSoup(html_content, 'lxml')
+        except ValueError as parse_error:
+            log_event(
+                "[HTML_PROCESSING] lxml parsing failed; retrying with html.parser.",
+                extra={
+                    "document_id_hash": hashlib.sha256(str(document_id).encode("utf-8")).hexdigest()[:16],
+                    "file_extension": os.path.splitext(str(original_filename))[1].lower(),
+                    "processing_stage": processing_stage,
+                    "primary_parser": "lxml",
+                    "fallback_parser": "html.parser",
+                    "exception_type": type(parse_error).__name__,
+                },
+                level=logging.WARNING,
+                exceptionTraceback=True,
+            )
+            soup = BeautifulSoup(html_content, 'html.parser')
 
         # TODO: Advanced Table Handling - (Comment remains valid)
         # ...
@@ -11773,7 +11794,7 @@ def process_document_upload_background(document_id, user_id, temp_file_path, ori
                 total_chunks_saved, total_embedding_tokens, embedding_model_name = result
             else:
                 total_chunks_saved = result
-        elif file_ext == '.html':
+        elif file_ext in ('.html', '.htm'):
             result = process_html(**{k: v for k, v in processor_args_without_auto_metadata.items() if k != "file_ext"})
             if isinstance(result, tuple) and len(result) == 3:
                 total_chunks_saved, total_embedding_tokens, embedding_model_name = result

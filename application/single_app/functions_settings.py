@@ -1361,7 +1361,7 @@ def get_settings(use_cosmos=False, include_source=False):
     default_settings = {
         # External health check
         'enable_external_healthcheck': False,
-        'enable_no_auth_external_healthcheck': False,
+        'enable_no_auth_external_healthcheck': True,
         # Security settings
         'enable_appinsights_global_logging': False,
         'enable_debug_logging': False,
@@ -2992,7 +2992,7 @@ def get_user_settings(user_id, allow_cross_user=False):
         if 'personal_model_endpoints' not in doc['settings']:
             doc['settings']['personal_model_endpoints'] = []
         if 'showTutorialButtons' not in doc['settings']:
-            doc['settings']['showTutorialButtons'] = True
+            doc['settings']['showTutorialButtons'] = False
             updated = True
         if 'desktopNotificationsEnabled' not in doc['settings']:
             doc['settings']['desktopNotificationsEnabled'] = True
@@ -3039,7 +3039,7 @@ def get_user_settings(user_id, allow_cross_user=False):
         # Return a default structure if the user has no settings saved yet
         doc = {"id": user_id, "settings": {}}
         doc["settings"]["personal_model_endpoints"] = []
-        doc["settings"]["showTutorialButtons"] = True
+        doc["settings"]["showTutorialButtons"] = False
         doc["settings"]["desktopNotificationsEnabled"] = True
         if should_sync_session_profile:
             user = session.get("user", {})

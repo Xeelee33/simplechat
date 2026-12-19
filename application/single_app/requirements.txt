@@ -28,7 +28,7 @@ python-dotenv==1.2.2
 azure-ai-formrecognizer==3.3.3
 azure-ai-projects==1.0.0
 azure-ai-agents==1.2.0b6
-pyjwt==2.13.0
+pyjwt==2.15.1
 markdown2==2.5.5
 azure-mgmt-cognitiveservices==13.6.0
 azure-identity==1.24.0
@@ -46,7 +46,7 @@ langchain-text-splitters==1.1.2
 beautifulsoup4==4.13.3
 openpyxl==3.1.5
 xlrd==2.0.1
-pillow==12.3.0
+pillow==13.0.0
 ffmpeg-binaries-compat==1.0.1
 ffmpeg-python==0.2.0
 semantic-kernel==1.39.4
@@ -55,7 +55,7 @@ tableauserverclient==0.40
 yamcs-client==2.1.0
 protobuf==6.33.5
 redis==5.3.1
-redis-entraid==1.2.1
+redis-entraid==1.2.2
 smbprotocol==1.15.0
 pyodbc==5.3.0
 PyMySQL==1.1.2
@@ -65,7 +65,7 @@ cython==3.2.4
 pyyaml==6.0.2
 aiohttp==3.14.3
 # AnyIO 4.11+ requires typing_extensions.sentinel, which older App Service agents can shadow.
-anyio==4.10.0
+anyio==4.14.2
 html2text==2025.4.15
 matplotlib==3.10.7
 azure-cognitiveservices-speech==1.48.2

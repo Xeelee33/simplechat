@@ -42,6 +42,7 @@ from functions_public_workspaces import (
     get_user_visible_public_workspace_ids_from_settings,
 )
 from functions_simplechat_operations import upload_chat_image_bytes_for_user
+from functions_visio import build_visio_page_markdown, parse_vsdx_pages
 from functions_appinsights import log_event
 from functions_chat_bootstrap_cache import (
     build_chat_bootstrap_cache_key,
@@ -54,15 +55,6 @@ from utils_cache import invalidate_group_search_cache, invalidate_personal_searc
 
 logger = logging.getLogger(__name__)
 
-
-CHAT_WORKSPACE_UPLOAD_EXTENSIONS = (
-    DOCUMENT_EXTENSIONS
-    | IMAGE_EXTENSIONS
-    | TABULAR_EXTENSIONS
-    | SCHEMA_EXTENSIONS
-    | EMAIL_EXTENSIONS
-    | {'doc', 'docm', 'html', 'txt', 'md', 'json', 'xml', 'yaml', 'yml', 'log'}
-)
 
 GROUP_CHAT_UPLOAD_ROLES = ('Owner', 'Admin', 'DocumentManager')
 GROUP_WORKFLOW_ACTIVITY_ROLES = ('Owner', 'Admin', 'DocumentManager', 'User')
@@ -834,7 +826,20 @@ def register_route_frontend_chats(bp):
         public_settings["xsd_upload_available"] = bool(
             enable_enhanced_citations
             and CLIENTS.get("storage_account_office_docs_client")
+            and (
+                _is_setting_enabled(settings.get('enable_user_workspace', False))
+                or _is_setting_enabled(settings.get('enable_group_workspaces', False))
+            )
         )
+        chat_upload_extensions = get_workspace_upload_extensions(settings)
+        chat_group_upload_extensions = chat_upload_extensions.copy()
+        if not public_settings["xsd_upload_available"]:
+            chat_upload_extensions -= SCHEMA_EXTENSIONS
+            chat_group_upload_extensions -= SCHEMA_EXTENSIONS
+        if not _is_setting_enabled(settings.get('enable_user_workspace', False)):
+            chat_upload_extensions -= AUDIO_EXTENSIONS | VIDEO_EXTENSIONS | SCHEMA_EXTENSIONS
+        if not _is_setting_enabled(settings.get('enable_group_workspaces', False)):
+            chat_group_upload_extensions.clear()
         enable_document_classification = public_settings.get("enable_document_classification", False)
         enable_extract_meta_data = public_settings.get("enable_extract_meta_data", False)
         enable_multi_model_endpoints = public_settings.get("enable_multi_model_endpoints", False)
@@ -994,6 +999,8 @@ def register_route_frontend_chats(bp):
         return render_template(
             'chats.html',
             settings=public_settings,
+            chat_upload_extensions=sorted(chat_upload_extensions),
+            chat_group_upload_extensions=sorted(chat_group_upload_extensions),
             ai_notice=ai_notice,
             enable_user_feedback=enable_user_feedback,
             active_group_id=active_group_id,
@@ -1151,7 +1158,7 @@ def register_route_frontend_chats(bp):
         workspace_document_info = None
         workspace_upload_scope = 'group' if group_upload_target else 'personal'
         workspace_upload_enabled = _is_setting_enabled(settings.get('enable_group_workspaces', False)) if group_upload_target else _is_setting_enabled(settings.get('enable_user_workspace', False))
-        workspace_upload_supported = file_ext_nodot in CHAT_WORKSPACE_UPLOAD_EXTENSIONS and allowed_file(original_filename)
+        workspace_upload_supported = allowed_file(original_filename, get_workspace_upload_extensions(settings))
 
         if file_ext_nodot in SCHEMA_EXTENSIONS and not _is_setting_enabled(settings.get('enable_enhanced_citations', False)):
             if temp_file_path and os.path.exists(temp_file_path):
@@ -1536,6 +1543,20 @@ def register_route_frontend_chats(bp):
                     extracted_content = extract_outlook_msg_text(temp_file_path)
                 except Exception as e:
                     return jsonify({'error': f'Error extracting text from {filename}: {e}'}), 500
+            elif file_ext_nodot in VISIO_EXTENSIONS:
+                try:
+                    pages = parse_vsdx_pages(temp_file_path)
+                    extracted_content = "\n\n".join(
+                        build_visio_page_markdown(filename, page) for page in pages
+                    )
+                except Exception as error:
+                    log_event(
+                        "[CHAT_UPLOAD] Failed to process Visio file.",
+                        {"filename": filename, "conversation_id": conversation_id, "error_type": type(error).__name__},
+                        level=logging.WARNING,
+                        exceptionTraceback=True,
+                    )
+                    return jsonify({'error': 'Unable to process the Visio file.'}), 500
             elif file_ext_nodot == 'txt':
                 extracted_content  = extract_text_file(temp_file_path)
             elif file_ext_nodot == 'md':

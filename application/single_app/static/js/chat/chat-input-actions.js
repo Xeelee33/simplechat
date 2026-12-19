@@ -25,6 +25,7 @@ const uploadBtn = document.getElementById("upload-btn");
 const cancelFileSelection = document.getElementById("cancel-file-selection");
 const userInputEl = document.getElementById("user-input");
 const chatDropZoneEl = document.querySelector(".chat-input-container");
+const chatDropSurfaceEl = document.querySelector(".chat-container");
 const webSearchNoticeContainer = document.getElementById("web-search-notice-container");
 const webSearchNoticeDismiss = document.getElementById("web-search-notice-dismiss");
 const httpUrlPattern = /https?:\/\/[^\s<>'"]+/gi;
@@ -497,6 +498,22 @@ function getGroupUploadScopeIds() {
   }
 
   return groupIds;
+}
+
+function updateChatUploadFileTypes() {
+  if (!fileInputEl || !chooseFileBtn) {
+    return;
+  }
+
+  const isGroupUpload = getGroupUploadScopeIds().length > 0;
+  const accept = isGroupUpload ? fileInputEl.dataset.groupAccept : fileInputEl.dataset.personalAccept;
+  fileInputEl.accept = accept || "";
+  const description = accept
+    ? `Select and automatically upload a file to this conversation (${accept.replaceAll(".", "").replaceAll(",", ", ")})`
+    : "Group workspace uploads are disabled.";
+  chooseFileBtn.setAttribute("title", description);
+  chooseFileBtn.setAttribute("data-bs-original-title", description);
+  window.bootstrap?.Tooltip?.getInstance(chooseFileBtn)?.setContent({ ".tooltip-inner": description });
 }
 
 function buildGroupUploadTargets(groupIds) {
@@ -1156,7 +1173,15 @@ if (sourceReviewBtn) {
 }
 
 if (chooseFileBtn) {
+  window.addEventListener("chat:scope-changed", updateChatUploadFileTypes);
+  window.addEventListener("chat:conversation-context-changed", updateChatUploadFileTypes);
+  updateChatUploadFileTypes();
   chooseFileBtn.addEventListener("click", function () {
+    updateChatUploadFileTypes();
+    if (!fileInputEl?.accept) {
+      showToast("Group workspace uploads are disabled.", "warning");
+      return;
+    }
     const fileInput = document.getElementById("file-input");
     if (fileInput) fileInput.click();
   });
@@ -1228,9 +1253,9 @@ if (userInputEl) {
   });
 }
 
-if (chatDropZoneEl) {
+if (chatDropSurfaceEl) {
   ["dragenter", "dragover"].forEach((eventName) => {
-    chatDropZoneEl.addEventListener(eventName, (event) => {
+    chatDropSurfaceEl.addEventListener(eventName, (event) => {
       if (!hasFileTransfer(event.dataTransfer)) {
         return;
       }
@@ -1251,15 +1276,15 @@ if (chatDropZoneEl) {
     });
   });
 
-  chatDropZoneEl.addEventListener("dragleave", (event) => {
-    if (event.relatedTarget && chatDropZoneEl.contains(event.relatedTarget)) {
+  chatDropSurfaceEl.addEventListener("dragleave", (event) => {
+    if (event.relatedTarget && chatDropSurfaceEl.contains(event.relatedTarget)) {
       return;
     }
 
     setChatDropActive(false);
   });
 
-  chatDropZoneEl.addEventListener("drop", (event) => {
+  chatDropSurfaceEl.addEventListener("drop", (event) => {
     if (!hasFileTransfer(event.dataTransfer)) {
       return;
     }

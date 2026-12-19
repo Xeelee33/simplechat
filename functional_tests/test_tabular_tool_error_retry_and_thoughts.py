@@ -2,9 +2,10 @@
 #!/usr/bin/env python3
 """
 Functional test for tabular tool-error retry and thought visibility fix.
-Version: 0.261.057
+Version: 0.261.061
 Implemented in: 0.239.037
 Updated in: 0.261.057 (required-tool continuation fix; version bump deferred)
+Updated in: 0.261.061 (isolated helper tests from live Cosmos configuration)
 
 This test ensures that analytical tabular tool calls returning JSON error
 payloads are treated as failed attempts, are retried instead of being accepted

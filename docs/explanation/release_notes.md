@@ -2,6 +2,56 @@
 
 For feature-focused and fix-focused drill-downs by version, see [Features by Version](https://github.com/microsoft/simplechat/tree/main/docs/explanation/features) and [Fixes by Version](https://github.com/microsoft/simplechat/tree/main/docs/explanation/fixes).
 
+### **(v0.261.062.04)**
+
+#### requirements.txt updates and File Upload Fixes
+
+*   **Updated packages in requirements.txt to resolve critical vulnerabilities identified by GitHub Advanced Security**
+    *   Administrators can add multiple distinct delegated items to one policy form with add and remove controls, eliminating repeated form submissions for the same access rules.
+    *   Saving creates an individual policy for each selected item, preserving existing Cosmos-backed enforcement and single-policy editing behavior.
+    *   (Ref: `requirements.txt`)
+
+*   **Fixed differences in file format uploads between workspace and chat window uploads**
+    *   Users were unable to upload .vsdx and a few other file formats via the chat window even though they were able to upload to the workspace. Centralized file format checking so they were consolidated in config.py instead of hardcoded in multiple places.
+    *   Added .htm support to the .html route
+    *   (Ref: `config.py`, `functions_documents.py`, `route_backend_documents.py`, `chat-input-actions.js`, `chats.html`, `workspace.html`)
+
+### **(v0.261.062.03)**
+
+#### User Interface Enhancements
+
+*   **Bulk Delegated Item Policy Creation**
+    *   Administrators can add multiple distinct delegated items to one policy form with add and remove controls, eliminating repeated form submissions for the same access rules.
+    *   Saving creates an individual policy for each selected item, preserving existing Cosmos-backed enforcement and single-policy editing behavior.
+    *   (Ref: `admin_governance.js`, `docs/admin/governance.md`)
+
+### **(v0.261.062.02)**
+
+#### Bug Fixes
+
+*   **New Agent Model Default and Ordering**
+    *   New local agents now preselect the configured chat default model when it is available to the current scope.
+    *   The model picker now orders choices alphabetically with numeric-aware comparison, while existing agents retain their saved model binding.
+    *   (Ref: `route_backend_agents.py`, `agents_common.js`, [Agent Default-Model Menu Fix](fixes/AGENT_DEFAULT_MODEL_MENU_FIX.md))
+
+### **(v0.261.062.01)**
+
+#### Bug Fixes
+
+*   **Governance Delegated Item Dropdown Labels**
+    *   Long delegated action-type descriptions in Governance > Policies are now shortened to 50 characters, preventing the native item picker from exceeding the available width.
+    *   Hovering a shortened option shows its full text.
+    *   (Ref: `admin_governance.js`, [Governance Delegated Item Label Truncation Fix](fixes/GOVERNANCE_DELEGATED_ITEM_LABEL_TRUNCATION_FIX.md))
+
+### **(v0.261.062.00)**
+
+#### User Interface Enhancements
+
+*   **Create Word From Generated Markdown Analysis**
+    *   Generated Markdown analysis cards now include **Create Word** between **Create PowerPoint** and **View MD**.
+    *   The Word export uses the full generated Markdown artifact rather than the shorter chat response.
+    *   (Ref: `chat-messages.js`, `chat-message-export.js`, `route_backend_conversation_export.py`)
+
 ### **(v0.261.061)**
 
 #### New Features

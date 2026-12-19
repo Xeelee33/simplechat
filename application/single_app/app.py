@@ -1,4 +1,7 @@
 # app.py
+from unittest import mock
+# Allow larger font-family values than 14
+mock.patch('openpyxl.styles.fonts.Font.family.max', new=100).start()
 import builtins
 import bleach
 import logging
